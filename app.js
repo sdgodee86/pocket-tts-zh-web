@@ -44,6 +44,7 @@ function refresh() {
 async function run(name, work) {
   if (job) return;
   const mine = job = { name, stopped: false, finish: null };
+  mine.cancelled = new Promise((resolve) => { mine.cancel = resolve; });
   refresh();
   try {
     const message = await work(mine);
@@ -52,11 +53,20 @@ async function run(name, work) {
     console.error(error);
     if (mine.stopped) say("已停止");
     else say(explain(error), true);
+    if (error.worker) unload();        // 模型出錯後不能再用，下次重新啟動
   }
   $("progress").hidden = true;
   $("preview").textContent = "";
   job = null;
   refresh();
+}
+
+/** 等待 opening，但按下停止就不等了；之後才開好的裝置會用 dispose 關掉。 */
+async function unlessStopped(mine, opening, dispose) {
+  const opened = await Promise.race([opening, mine.cancelled]);
+  if (opened) return opened;
+  opening.then(dispose, () => {});
+  throw new Error("已停止");
 }
 
 function explain(error) {
@@ -68,7 +78,12 @@ function explain(error) {
 
 // ---- 模型 ----
 
-async function load(label, group, start) {
+async function load(mine, worker, label, group, start) {
+  if (mine.stopped) throw new Error("已停止");
+  mine.abort = () => {
+    worker.close();
+    if (worker === ears) ears = null;
+  };
   const total = GROUPS[group].bytes, stored = await cached(group);
   let received = 0;
   $("progress").hidden = false;
@@ -77,6 +92,7 @@ async function load(label, group, start) {
     $("progress").value = received / total;
     say(received < total * 0.999 ? `${stored ? "讀取" : "下載"}${label}… ${megabytes(received)} / ${megabytes(total)}${stored ? "" : "（只需一次）"}` : `啟動${label}…`);
   });
+  mine.abort = null;
   $("progress").hidden = true;
 }
 
@@ -86,7 +102,7 @@ async function needSpeech(mine) {
   if (!tts) {
     const worker = new Remote("./tts-worker.js");
     try {
-      await load("合成模型", "speech", (onBytes) => worker.call("init", { threads: threads() }, onBytes));
+      await load(mine, worker, "合成模型", "speech", (onBytes) => worker.call("init", { threads: threads() }, onBytes));
     } catch (error) {
       worker.close();
       throw error;
@@ -103,11 +119,11 @@ async function needSpeech(mine) {
   }
 }
 
-async function needEars() {
+async function needEars(mine) {
   if (ears) return;
   const worker = new Remote("./ear-worker.js");
   try {
-    await load("語音辨識模型", "ears", (onBytes) => worker.call("init", { threads: threads() > 1 ? threads() + 1 : 1 }, onBytes));
+    await load(mine, worker, "語音辨識模型", "ears", (onBytes) => worker.call("init", { threads: threads() > 1 ? threads() + 1 : 1 }, onBytes));
   } catch (error) {
     worker.close();
     throw error;
@@ -124,15 +140,16 @@ function unload() {       // 執行緒數改變時重新載入
 
 // ---- 錄音 ----
 
-const microphone = (rate, onSound, echo = false) =>
-  openMicrophone({ rate, device: $("input").value, denoise: $("denoise").checked, echo, onSound });
+const microphone = (mine, rate, onSound) =>
+  unlessStopped(mine, openMicrophone({ rate, device: $("input").value, denoise: $("denoise").checked, onSound }), (source) => source.close());
+const speaker = (mine) => unlessStopped(mine, Player.open($("output").value), (player) => player.finish(() => true));
 
 /** 錄到按下結束為止。 */
 async function record(mine, rate, longest, message) {
   const blocks = [];
   let seconds = 0, finish;
   const finished = new Promise((resolve) => { finish = resolve; });
-  const source = await microphone(rate, (pcm) => {
+  const source = await microphone(mine, rate, (pcm) => {
     blocks.push(pcm);
     seconds += pcm.length / rate;
     say(`${message} ${seconds.toFixed(1)} 秒　音量 ${"▮".repeat(Math.min(10, Math.ceil(rms(pcm) * 60)))}`);
@@ -161,7 +178,7 @@ function useReference(pcm) {
 }
 
 async function play(mine, pcm) {
-  const player = await Player.open($("output").value);
+  const player = await speaker(mine);
   player.delay(0.2);          // 先喚醒藍牙耳機
   player.write(pcm);
   await player.finish(() => mine.stopped);
@@ -223,7 +240,7 @@ async function synthesize(mine) {
   await needSpeech(mine);
   if (mine.stopped) return;
   say("合成中…");
-  const player = await Player.open($("output").value);
+  const player = await speaker(mine);
   try {
     const { take, missed } = await speak({ tts, player, input: simplify.convert(input), stopped: () => mine.stopped });
     await player.finish(() => mine.stopped);
@@ -270,11 +287,11 @@ function watchTyping(clauses) {
 
 async function live(mine, talking) {
   await needSpeech(mine);
-  if (talking && !mine.stopped) await needEars();
+  if (talking && !mine.stopped) await needEars(mine);
   if (mine.stopped) return;
   const follow = $("headphones").checked, own = pace(), clauses = [], waiting = [];
-  const player = await Player.open($("output").value), stopped = () => mine.stopped;
-  let source = null, listening = null, failure = null, muted = null;
+  const stopped = () => mine.stopped;
+  let player = null, source = null, listening = null, failure = null, muted = null, heardAt = 0;
   const settle = (all) => {        // 播完的段落才有完整的卡頓數據
     while (waiting.length && (all || waiting.length > 1 || player.endsAt < clock())) keep(waiting.shift(), talking ? "邊講" : "打字", player.latency);
   };
@@ -290,13 +307,20 @@ async function live(mine, talking) {
         if (part.clause) clauses.push(part.clause);
       }).catch((error) => { failure = error; }).finally(() => clauses.push({ end: true }));
       $("text").value = "";
-      source = await microphone(EAR_RATE, (pcm) => {
-        const mute = !follow && player.endsAt && clock() < player.endsAt + player.latency + 300;
+      say("開啟麥克風…");
+      // 先開麥克風再開喇叭：藍牙耳機會在開麥克風時切換模式
+      source = await microphone(mine, EAR_RATE, (pcm) => {
+        heardAt = clock();
+        const mute = !follow && player?.endsAt && clock() < player.endsAt + player.latency + 300;
         if (mute) pcm = new Float32Array(pcm.length);       // 避免把喇叭的聲音當成你說的話
-        if (mute !== muted && mine.finish) say(mute ? "播放中，暫停收音…" : follow ? "請說話，會跟著你唸" : "請說話，停頓後就會唸出來");
-        muted = mute;
+        if (mute !== muted && mine.finish) {
+          muted = mute;
+          say(mute ? "播放中，暫停收音…" : follow ? "請說話，會跟著你唸" : "請說話，停頓後就會唸出來");
+        }
         ears.tell("sound", { pcm, at: clock() });
       });
+      heardAt = clock();
+      player = await speaker(mine);
       mine.finish = async () => {
         mine.finish = null;
         refresh();
@@ -306,6 +330,7 @@ async function live(mine, talking) {
       };
       mine.abort = () => ears.tell("halt");
     } else {
+      player = await speaker(mine);
       const finish = watchTyping(clauses);
       say("請在文字框繼續打字，會跟著唸；打完按「結束輸入」");
       mine.finish = () => {
@@ -317,7 +342,13 @@ async function live(mine, talking) {
       mine.abort = () => mine.finish?.();
     }
     refresh();
-    const timer = setInterval(() => settle(false), 200);
+    const timer = setInterval(() => {
+      settle(false);
+      if (talking && mine.finish && !failure && clock() - heardAt > 5000) {
+        failure = new Error("麥克風沒有聲音傳來，請確認已連線，再試一次");
+        ears.tell("halt");
+      }
+    }, 200);
     let missed;
     try {
       ({ missed } = await flow({ tts, player, pace: own, clauses, typing: !talking, stopped, onTake: (take) => waiting.push(take) }));
@@ -336,16 +367,16 @@ async function live(mine, talking) {
     } else {
       mine.finish?.();
     }
-    if (!player.closed) await player.finish(() => true);
+    if (player && !player.closed) await player.finish(() => true);
   }
 }
 
 // ---- 評分與下載 ----
 
 async function score(mine) {
-  await needEars();
+  await needEars(mine);
   if (!hasSpeaker) {
-    await load("聲紋模型", "speaker", (onBytes) => ears.call("initSpeaker", { threads: threads() }, onBytes));
+    await load(mine, ears, "聲紋模型", "speaker", (onBytes) => ears.call("initSpeaker", { threads: threads() }, onBytes));
     hasSpeaker = true;
   }
   const todo = takes.filter((take) => take.error === undefined);
@@ -446,7 +477,7 @@ $("file").onchange = () => {
 $("hear").onclick = () => run("hear", (mine) => play(mine, reference.pcm));
 $("speak").onclick = () => run("speak", synthesize);
 $("dictate").onclick = () => job ? job.finish?.() : run("dictate", async (mine) => {
-  await needEars();
+  await needEars(mine);
   const pcm = mine.stopped ? null : await record(mine, EAR_RATE, 120, "請說話…");
   if (mine.stopped) return null;
   say("辨識中…");
@@ -460,6 +491,7 @@ $("talking").onclick = () => job ? job.finish?.() : run("talking", (mine) => liv
 $("stop").onclick = () => {
   if (!job) return;
   job.stopped = true;
+  job.cancel();
   tts?.tell("stop", { before: tts.next });
   job.abort?.();
 };

@@ -2,12 +2,27 @@
 import { clock } from "./onnx.js";
 import { RATE } from "./sound.js";
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 關閉時不必等太久：藍牙耳機切換模式時，瀏覽器可能一直不回應。 */
+const close = (context) => Promise.race([context.close().catch(() => {}), wait(1000)]);
+
 async function open(rate, sink) {
   const context = new AudioContext({ sampleRate: rate, latencyHint: "interactive" });
-  if (sink && context.setSinkId) await context.setSinkId(sink);
-  await context.audioWorklet.addModule(new URL("./audio-worklet.js", import.meta.url));
-  await context.resume();
-  return context;
+  const ready = (async () => {
+    if (sink && context.setSinkId) await context.setSinkId(sink);
+    await context.audioWorklet.addModule(new URL("./audio-worklet.js", import.meta.url));
+    await context.resume();
+    return true;
+  })();
+  try {
+    if (await Promise.race([ready, wait(8000)])) return context;
+    throw new Error("音訊裝置沒有回應，請確認耳機或喇叭已連線，再試一次");
+  } catch (error) {
+    ready.catch(() => {});
+    close(context);
+    throw error;
+  }
 }
 
 export async function openMicrophone({ rate, device, denoise, echo = false, onSound }) {
@@ -15,14 +30,18 @@ export async function openMicrophone({ rate, device, denoise, echo = false, onSo
     deviceId: device ? { exact: device } : undefined, channelCount: 1,
     noiseSuppression: denoise, echoCancellation: echo, autoGainControl: false,
   } });
-  const context = await open(rate);
+  const stop = () => stream.getTracks().forEach((track) => track.stop());
+  const context = await open(rate).catch((error) => {
+    stop();
+    throw error;
+  });
   const node = new AudioWorkletNode(context, "microphone", { numberOfOutputs: 0 });
   node.port.onmessage = ({ data }) => onSound(data);
   context.createMediaStreamSource(stream).connect(node);
   return {
     close() {
-      stream.getTracks().forEach((track) => track.stop());
-      return context.close();
+      stop();
+      return close(context);
     },
   };
 }
@@ -95,11 +114,11 @@ export class Player {
   /** 播完剩下的聲音後關閉；stopped() 為真時立刻安靜。 */
   async finish(stopped = () => false) {
     this.flush();
-    while (!stopped() && clock() < this.endsAt + this.latency + 50) await new Promise((resolve) => setTimeout(resolve, 20));
+    while (!stopped() && clock() < this.endsAt + this.latency + 50) await wait(20);
     this.closed = true;
     this.node.port.postMessage("clear");
     this.node.port.postMessage("close");
-    await this.context.close();
+    await close(this.context);
   }
 }
 

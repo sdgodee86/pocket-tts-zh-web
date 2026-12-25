@@ -100,11 +100,11 @@ export class Remote {
       if (!call) return;
       if (!data.done) return call.onPart?.(data.part);
       this.calls.delete(data.id);
-      if (data.error) call.reject(new Error(data.error));
+      if (data.error) call.reject(Object.assign(new Error(data.error), { worker: true }));
       else call.resolve(data.result);
     };
     this.worker.onerror = (event) => {
-      const error = new Error(event.message || `無法啟動 ${file}`);
+      const error = Object.assign(new Error(event.message || `無法啟動 ${file}`), { worker: true });
       for (const call of this.calls.values()) call.reject(error);
       this.calls.clear();
     };
