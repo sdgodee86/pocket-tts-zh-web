@@ -1,4 +1,4 @@
-# 中文語音合成評估（網頁版）
+# PocketTTS 中文語音合成評估（網頁版）
 
 用自己的聲音評估 [Pocket TTS 中文版](https://huggingface.co/hustfyb/PocketTTS-ZH-6L)：麥克風輸入、喇叭輸出，全部在瀏覽器裡運算。
 
