@@ -1,6 +1,7 @@
 // Pocket TTS 中文版。文字可以邊來邊唸：每次把「目前為止的整段文字」和「已經唸出的聲音」一起交給模型往下生成，
 // 所以沒有接縫；最後一兩個字先不播，等後面的字到了再決定怎麼唸。做法和電腦版的 flow_worker.py 相同。
 import { read, readText, session, tensor, zeros, serve, Remote } from "./onnx.js";
+import { repeatReference } from "./sound.js";
 import { Tokenizer, weight, trimMarks } from "./text.js";
 import { join, rms } from "./sound.js";
 
@@ -142,10 +143,11 @@ serve({
     encoder = await session("encoder.onnx", threads, send);
     table = new Uint16Array((await read("embedding.f16", send)).buffer);
     bos = new Float32Array((await read("bos.f32", send)).buffer);
-    tokenizer = new Tokenizer(await readText("vocab.tsv", send));
+    tokenizer = new Tokenizer(await readText("vocab.tsv", send), await readText("homophones.tsv"));
     await decoding;
   },
-  async reference({ pcm }) {
+  async reference({ pcm: once }) {
+    const pcm = repeatReference(once, config.sample_rate);
     const padded = new Float32Array(Math.ceil(pcm.length / config.frame) * config.frame);
     padded.set(pcm);
     const { embeddings } = await encoder.run({ audio: tensor(padded, [1, 1, padded.length]) });

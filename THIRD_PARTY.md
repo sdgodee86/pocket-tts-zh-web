@@ -9,6 +9,7 @@
 | `speaker.onnx` | **CAM++** 中英文版（[3D-Speaker / 阿里巴巴](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced)） | Apache 2.0 | 無 |
 | `vad.onnx` | [Silero VAD](https://github.com/snakers4/silero-vad)，隨 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 附帶的版本 | MIT | 無 |
 | `chinese.json` | [OpenCC](https://github.com/BYVoid/OpenCC) 字典 | Apache 2.0 | 以 `tools/build_dict.py` 篩選合併 |
+| `homophones.tsv`、`tools/pinyin.tsv` | 拼音取自 [ICU](https://github.com/unicode-org/icu) 的 Han-Latin 轉換（Android 內建） | [Unicode License](https://www.unicode.org/license.txt) | 以 `tools/build_homophones.py` 整理成同音字表 |
 | `vendor/` | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1 | MIT | 無 |
 
 ## Silero VAD

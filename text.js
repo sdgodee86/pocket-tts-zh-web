@@ -153,9 +153,9 @@ export function errorRate(expected, actual) {
   return a.length ? distances(a, b).at(-1) / a.length : null;
 }
 
-/** SentencePiece unigram 斷詞。vocab.tsv 的行號就是編號；4～259 是單一位元組。 */
+/** SentencePiece unigram 斷詞。vocab.tsv 的行號就是編號；4～259 是單一位元組。homophones 是「詞表裡沒有的字\t同音字」。 */
 export class Tokenizer {
-  constructor(table) {
+  constructor(table, homophones = "") {
     this.pieces = new Map();
     this.longest = 1;
     table.split("\n").forEach((line, id) => {
@@ -164,6 +164,10 @@ export class Tokenizer {
       this.pieces.set(line.slice(0, tab), [id, Number(line.slice(tab + 1))]);
       this.longest = Math.max(this.longest, tab);
     });
+    for (const line of homophones.split("\n")) {     // 借用同音字，否則會唸成亂音
+      const [char, same] = line.trim().split("\t");
+      if (same && !this.pieces.has(char)) this.pieces.set(char, this.pieces.get(same));
+    }
   }
 
   encode(text) {
