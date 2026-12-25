@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="在瀏覽器裡評估 Pocket TTS 中文語音合成：模仿你的聲音，邊講邊唸">
+<title>中文語音合成評估</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>中文語音合成評估 <small>Pocket TTS，全部在你的瀏覽器裡運算，聲音不會上傳</small></h1>
+</header>
+<main>
+  <section>
+    <h2>1. 參考聲音</h2>
+    <p>用平常說話的速度唸這句（約 5～10 秒），模型會模仿這個聲音：</p>
+    <p class="script">今天天氣很好，我想到公園散步，順便買一杯熱咖啡，和朋友聊聊最近的生活。</p>
+    <div class="row">
+      <button id="record" class="primary">錄音</button>
+      <button id="open">載入音檔</button>
+      <button id="hear" disabled>試聽</button>
+      <input type="file" id="file" accept="audio/*" hidden>
+      <span id="reference" class="caption">還沒有參考聲音。只使用你自己或經同意的聲音。</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 內容</h2>
+    <textarea id="text" rows="4" aria-label="要合成的文字">你好，很高興認識你。今天下午可能會下雨，出門記得帶一把傘。</textarea>
+    <p id="preview" aria-live="polite"></p>
+    <div class="row">
+      <button id="speak" class="primary">合成並播放</button>
+      <button id="dictate">用說的</button>
+      <button id="typing">邊打字邊合成</button>
+      <button id="talking">邊講邊合成</button>
+      <button id="stop" disabled>停止</button>
+    </div>
+    <label class="check"><input type="checkbox" id="headphones"> 我戴耳機（邊講邊合成時會跟著你唸；沒戴時每次停頓才唸一句）</label>
+  </section>
+
+  <p id="status" role="status">正在準備…</p>
+  <progress id="progress" max="1" value="0" hidden></progress>
+
+  <section>
+    <h2>3. 結果</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th></th><th>文字</th><th title="開始合成到第一塊聲音產生">首塊 ms</th><th title="開始合成到喇叭出聲；邊講邊合成時，從那些字說完開始算">出聲 ms</th><th title="合成耗時 ÷ 聲音長度，小於 1 才能即時播放">RTF</th><th>長度 s</th><th title="唸到一半停下來等的總時間">卡頓 ms</th><th title="語音辨識聽寫結果與原文的差異，含辨識本身的錯誤">字錯率</th><th title="聲紋相似度，最高 1；聲音不到 1 秒時不計算">相似度</th><th>自然度</th></tr></thead>
+        <tbody id="results"><tr class="empty"><td colspan="10">合成後會列在這裡</td></tr></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button id="score" disabled>計算字錯率與相似度</button>
+      <button id="save" disabled>下載結果（ZIP）</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>設定</h2>
+    <div class="settings">
+      <label>麥克風<select id="input"><option value="">系統預設</option></select></label>
+      <label id="output-row" hidden>喇叭<select id="output"><option value="">系統預設</option></select></label>
+      <label>出聲方式<select id="opening"><option value="smooth">較順（句首多等一下，中途少停頓）</option><option value="quick">快出聲（中途較容易停下來等字）</option></select></label>
+      <label>停頓幾秒算說完<select id="pause"><option>0.4</option><option selected>0.6</option><option>0.8</option><option>1.2</option></select></label>
+      <label>每個模型的執行緒<select id="threads"></select></label>
+      <label class="check"><input type="checkbox" id="denoise" checked> 麥克風降噪</label>
+    </div>
+  </section>
+
+  <details>
+    <summary>數值說明</summary>
+    <dl>
+      <dt>首塊</dt><dd>開始合成到第一塊聲音產生。</dd>
+      <dt>出聲</dt><dd>開始合成到喇叭出聲；邊講或邊打字時，從那些字說完、打完開始算。喇叭與藍牙的延遲由瀏覽器估計，不是用儀器量測。</dd>
+      <dt>RTF</dt><dd>合成耗時 ÷ 聲音長度，小於 1 才能即時播放。</dd>
+      <dt>卡頓</dt><dd>唸到一半，因為等字或算不及而中斷的總時間。</dd>
+      <dt>字錯率</dt><dd>用 SenseVoice 聽寫合成的聲音再和原文比較，包含辨識本身的錯誤，只適合用來互相比較。</dd>
+      <dt>相似度</dt><dd>用聲紋模型 CAM++ 比較合成聲音與參考聲音，只看音色，不代表自然度。</dd>
+      <dt>自然度</dt><dd>你自己給的 1～5 分。</dd>
+    </dl>
+  </details>
+  <p class="caption"><a href="https://github.com/sdgodee86/pocket-tts-zh-web">原始碼與說明</a></p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
