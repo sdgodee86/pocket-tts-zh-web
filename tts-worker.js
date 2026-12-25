@@ -76,13 +76,14 @@ class Reading {
     return range ? (range[1] - range[0]) * FRAME : 0;
   }
 
-  finished(text, ended) {
+  /** 是否已經唸完。careful：這次的結尾會直接播出，太早停會少唸後半句，所以標點的停頓等久一點。 */
+  finished(text, ended, careful) {
     const range = this.voiced();
     if (!range) return false;
     const seconds = this.length, total = weight(text);
     if (seconds > 0.45 * total + 0.5) return true;        // 太長了，是在多唸別的內容
     const quiet = this.levels.length - range[1];
-    const patience = /[，。！？；：、].*[\p{L}\p{N}]/u.test(text) || total > 14 ? 6 : 4;   // 句中有標點或句子長時，中間的停頓較長
+    const patience = /[，。！？；：、].*[\p{L}\p{N}]/u.test(text) || total > 14 ? (careful ? 12 : 6) : 4;   // 句中有標點或句子長時，中間的停頓較長
     return (ended && quiet >= 1) || (quiet >= patience && seconds >= 0.13 * total);
   }
 
@@ -103,7 +104,7 @@ class Reading {
     const limit = this.steps.length + Math.trunc(5 * total + 12);
     if (!final) {
       await this.generate(bare + "。", limit, (ended) => {
-        if (this.finished(bare, ended)) return true;
+        if (this.finished(bare, ended, release)) return true;
         const range = this.voiced();
         if (range) this.send(range[1] - SAFE);            // 離結尾夠遠的聲音不會再改，先播
         return false;
@@ -123,7 +124,7 @@ class Reading {
       await this.generate(prompt, limit, (ended) => {
         opened ||= attempt === 0 && this.length >= needed;
         if (opened) this.send(this.steps.length);
-        return this.finished(bare, ended);
+        return this.finished(bare, ended, true);
       });
       if (this.stopped()) return;
       if (opened || (this.length >= needed && this.length <= 0.25 * total + 0.25)) return this.send(this.steps.length);
