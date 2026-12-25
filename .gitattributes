@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.onnx binary
+*.onnx.* binary
+*.f16 binary
+*.f32 binary
+*.wasm binary
+vendor/* -text
