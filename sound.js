@@ -29,12 +29,9 @@ export function voicedSeconds(pcm, rate) {
   return level.filter((v) => v > loud).length * 0.02;
 }
 
-/** 參考聲音太短時合成的聲音不太像，重複兩三遍（總長不超過 longest 秒）會明顯改善。 */
-export function repeatReference(pcm, rate, longest = 16) {
-  const times = Math.min(3, Math.max(1, Math.floor(longest * rate / Math.max(1, pcm.length))));
-  const step = pcm.length + Math.floor(rate / 5), out = new Float32Array(step * times - Math.floor(rate / 5));
-  for (let i = 0; i < times; i++) out.set(pcm, i * step);
-  return out;
+/** 參考聲音太短時合成的聲音不太像，直接接著重複一遍會改善；總長超過 longest 秒（例如重複三遍）時，長句會唸錯或少唸。 */
+export function repeatReference(pcm, rate, longest = 11) {
+  return 2 * pcm.length <= longest * rate ? join([pcm, pcm]) : pcm;
 }
 
 /** 剪掉錄音頭尾的靜音和微弱的背景聲；尾端只要留下約一秒，模型就會先產生一兩秒靜音才開口。 */
