@@ -16,6 +16,13 @@
     return true;
   }
   self.isolating = isolate();
+  // 剛開啟就按重新整理時，瀏覽器可能叫回重新整理前、已經停止啟動的舊畫面
+  // （事件當下重新整理會被瀏覽器忽略，所以晚一點再做）
+  addEventListener("pageshow", (event) => {
+    if (!event.persisted || self.started) return;
+    setTimeout(() => location.reload(), 300);
+    setTimeout(() => location.reload(), 3000);
+  });
 
   // 剛更新網頁時，瀏覽器可能混用新舊檔案而無法啟動：重新下載全部程式檔再開一次
   let repairing = false;
