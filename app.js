@@ -1,6 +1,6 @@
 // 介面與流程。模型都在 Worker 裡執行。
 import { GROUPS, Remote, cached, clock, readText } from "./onnx.js";
-import { EAR_RATE, Pace, RATE, join, rms, trimReference, voicedSeconds } from "./sound.js";
+import { EAR_RATE, Pace, RATE, amplify, join, rms, trimReference, voicedSeconds } from "./sound.js";
 import { Player, decodeFile, openMicrophone, resample } from "./audio.js";
 import { Converter, errorRate, readable, speaks } from "./text.js";
 import { flow, speak } from "./live.js";
@@ -187,9 +187,9 @@ function useReference(pcm) {
   const trimmed = trimReference(pcm), seconds = trimmed.length / RATE;
   if (seconds < 1 || voicedSeconds(trimmed, RATE) < 1) throw new Error("聲音太短或太小聲，請至少錄 3 秒，並檢查麥克風");
   if (seconds > 20) throw new Error("參考聲音請控制在 20 秒內");
-  reference = { pcm: trimmed };
-  const loudest = peak(trimmed);
-  const notes = [seconds < 3 && "建議錄 3～10 秒", loudest > 0.99 && "音量爆音，請離麥克風遠一點", loudest < 0.05 && "音量偏小"].filter(Boolean);
+  const loudest = peak(trimmed), louder = amplify(trimmed), quiet = louder !== trimmed;
+  reference = { pcm: louder, volume: loudest > 0.99 ? "太大聲，有爆音" : quiet ? "偏小，已自動放大" : "正常" };
+  const notes = [seconds < 3 && "建議錄 3～10 秒", loudest > 0.99 && "音量爆音，請離麥克風遠一點", quiet && "音量偏小，已自動放大"].filter(Boolean);
   $("reference").textContent = `參考聲音 ${seconds.toFixed(1)} 秒${notes.length ? "，" + notes.join("，") : ""}`;
   return "參考聲音準備好了" + (notes.length ? "（" + notes.join("，") + "）" : "");
 }

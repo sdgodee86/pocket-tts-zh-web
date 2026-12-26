@@ -45,6 +45,13 @@ export function trimReference(pcm, rate = RATE) {
   return pcm.slice(Math.max(0, first - 2) * size, Math.min(level.length, last + 3) * size);
 }
 
+/** 太小聲的錄音放大到一般說話的音量，最多 30 倍。以說話時的音量為準，不受碰撞聲影響。 */
+export function amplify(pcm, rate = RATE) {
+  const level = levels(pcm, rate), loud = level.toSorted((a, b) => a - b)[Math.floor(level.length * 0.9)] ?? 0;
+  const gain = loud ? Math.min(30, 0.1 / loud) : 1;
+  return gain > 1.25 ? pcm.map((v) => Math.max(-0.95, Math.min(0.95, v * gain))) : pcm;
+}
+
 /** 邊寫入邊去掉頭尾的靜音。 */
 export class SilenceTrimmer {
   constructor(rate, write) {

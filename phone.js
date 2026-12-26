@@ -16,6 +16,7 @@ let app = null, screen = "home", tool = false, sheet = "";
 let wearing = false;            // 戴著耳機；戴著時也可以選「說完再唸」
 let playing = "";               // 正在試聽 "voice" 或 "result"
 let session = null;             // 這次說話或打字 {typed, first: 之前有幾筆結果, began, seconds, over, problem}
+let loudest = 0;                // 這次錄音到目前為止的最大音量
 let problem = "";               // 錄音或載入參考聲音失敗的原因
 
 const style = () => (field("headphones").checked ? field("opening").value : "whole");
@@ -108,6 +109,7 @@ function finish() {
 async function record() {
   if (!await quiet()) return;
   problem = "";
+  loudest = 0;
   screen = "record";
   draw();
   await app.record();
@@ -214,7 +216,7 @@ function draw() {
   if (screen === "voice") {
     const pcm = app.reference?.pcm;
     $("voice-facts").hidden = $("try").hidden = !pcm;
-    if (pcm) facts("voice-facts", [["長度", (pcm.length / RATE).toFixed(1) + " 秒"], ["狀態", "可以使用"]]);
+    if (pcm) facts("voice-facts", [["長度", (pcm.length / RATE).toFixed(1) + " 秒"], ["音量", app.reference.volume]]);
     text("voice-problem", problem ? problem + (pcm ? "。原本的錄音還在，可以繼續用。" : "") : "");
     $("try").setAttribute("aria-pressed", playing === "voice");
     text("try-about", playing === "voice" ? "播放中，再點一次停止" : "聽錄下的聲音");
@@ -263,7 +265,10 @@ function tick() {
   if (screen === "record") {
     const passed = job?.seconds ?? 0;
     text("record-time", clock(passed));
-    note("record-note", !job?.finish ? "正在開啟麥克風…" : passed < 5 ? "至少唸 5 秒" : "可以了，想多說幾句也行（最長 25 秒）");
+    if (job?.finish) loudest = Math.max(loudest, level);
+    const faint = passed > 2 && loudest < 0.08;
+    note("record-note", !job?.finish ? "正在開啟麥克風…" : passed < 5 ? "至少唸 5 秒" : "可以了，想多說幾句也行（最長 25 秒）", faint);
+    if (faint) text("record-note", "聲音很小，請靠近麥克風一點");
     text("record-label", job?.finish ? "錄好了" : "取消");
   }
   if (screen === "live" && !session.over) {
