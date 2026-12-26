@@ -35,6 +35,7 @@
 | `phone.js`、`phone.css` | 主要畫面，和手機 APP 相同 |
 | `live.js` | 整段合成、連續唸 |
 | `tts-worker.js`、`decoder-worker.js` | Pocket TTS；語言模型與聲音解碼同時運算 |
+| `encoder-worker.js` | 分析參考聲音，完成後就關閉以歸還記憶體 |
 | `ear-worker.js` | 停頓偵測、語音辨識、聲紋相似度 |
 | `text.js`、`sound.js` | 文字整理與斷詞；訊號處理與頻譜特徵 |
 | `audio.js`、`audio-worklet.js` | 收音與播放 |

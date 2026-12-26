@@ -45,6 +45,18 @@ export function trimReference(pcm, rate = RATE) {
   return pcm.slice(Math.max(0, first - 2) * size, Math.min(level.length, last + 3) * size);
 }
 
+/** 參考聲音超過 longest 秒時，在後段最安靜的地方剪斷：更長不會更像，分析卻要用很多記憶體。 */
+export function shorten(pcm, rate = RATE, longest = 12) {
+  if (pcm.length <= longest * rate) return pcm;
+  const level = levels(pcm, rate).slice(0, longest * 50);
+  let best = level.length - 5, quietest = Infinity;
+  for (let i = Math.floor(level.length * 0.6); i + 5 <= level.length; i++) {
+    const sum = level.slice(i, i + 5).reduce((a, b) => a + b, 0);
+    if (sum < quietest) [quietest, best] = [sum, i];
+  }
+  return pcm.slice(0, (best + 3) * (rate / 50));
+}
+
 /** 太小聲的錄音放大到一般說話的音量，最多 30 倍。以說話時的音量為準，不受碰撞聲影響。 */
 export function amplify(pcm, rate = RATE) {
   const level = levels(pcm, rate), loud = level.toSorted((a, b) => a - b)[Math.floor(level.length * 0.9)] ?? 0;

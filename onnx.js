@@ -23,36 +23,73 @@ export async function cached(group) {
   return (await Promise.all(names.map((name) => cache.match(at(name))))).every(Boolean);
 }
 
-/** 讀取檔案，每收到一塊就呼叫 onBytes(位元組數)。 */
-export async function read(name, onBytes = () => {}) {
+async function* chunks(url, onBytes) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`下載 ${url.split("/").at(-1)} 失敗（${response.status}）`);
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    onBytes(value.length);
+    yield value;
+  }
+}
+
+/** 取得一個檔案的 Blob。邊下載邊存進瀏覽器，不佔記憶體；存不進去（例如空間不足）時改放在記憶體。 */
+async function fetchPart(url, onBytes) {
   const cache = await globalThis.caches?.open(CACHE);
-  const chunks = [];
-  for (const part of PARTS[name] ?? [name]) {
-    const url = at(part), hit = await cache?.match(url);
-    if (hit) {
-      const bytes = new Uint8Array(await hit.arrayBuffer());
-      chunks.push(bytes);
-      onBytes(bytes.length);
-      continue;
+  const hit = await cache?.match(url);
+  if (hit) {
+    const blob = await hit.blob();
+    onBytes(blob.size);
+    return blob;
+  }
+  if (cache) {
+    let received = 0;
+    const source = chunks(url, (bytes) => {
+      received += bytes;
+      onBytes(bytes);
+    });
+    const body = new ReadableStream({
+      async pull(controller) {
+        const { done, value } = await source.next();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+    });
+    try {
+      await cache.put(url, new Response(body));
+      const saved = await cache.match(url);
+      if (saved) return await saved.blob();
+    } catch (error) {
+      console.warn("無法存進瀏覽器", error);
     }
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`下載 ${part} 失敗（${response.status}）`);
-    const reader = response.body.getReader(), received = [];
+    onBytes(-received);
+  }
+  const all = [];
+  for await (const chunk of chunks(url, onBytes)) all.push(chunk);
+  return new Blob(all);
+}
+
+/** 先下載存好，還不載入。 */
+export async function download(name, onBytes = () => {}) {
+  for (const part of PARTS[name] ?? [name]) await fetchPart(at(part), onBytes);
+}
+
+/** 讀取檔案，每收到一塊就呼叫 onBytes(位元組數)。只配置一份剛好大小的記憶體。 */
+export async function read(name, onBytes = () => {}) {
+  const blobs = [];
+  for (const part of PARTS[name] ?? [name]) blobs.push(await fetchPart(at(part), onBytes));
+  const all = new Uint8Array(blobs.reduce((n, blob) => n + blob.size, 0));
+  let offset = 0;
+  for (const blob of blobs) {
+    const reader = blob.stream().getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      received.push(value);
-      onBytes(value.length);
+      all.set(value, offset);
+      offset += value.length;
     }
-    // 空間不足等原因存不進去時仍可使用，只是下次要重新下載
-    await cache?.put(url, new Response(new Blob(received))).catch(() => {});
-    chunks.push(...received);
-  }
-  const all = new Uint8Array(chunks.reduce((n, chunk) => n + chunk.length, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    all.set(chunk, offset);
-    offset += chunk.length;
   }
   return all;
 }

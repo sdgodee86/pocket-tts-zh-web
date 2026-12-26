@@ -1,6 +1,6 @@
 // Pocket TTS 中文版。文字可以邊來邊唸：每次把「目前為止的整段文字」和「已經唸出的聲音」一起交給模型往下生成，
 // 所以沒有接縫；最後一兩個字先不播，等後面的字到了再決定怎麼唸。做法和電腦版的 flow_worker.py 相同。
-import { read, readText, session, tensor, zeros, serve, Remote } from "./onnx.js";
+import { download, read, readText, session, tensor, zeros, serve, Remote } from "./onnx.js";
 import { repeatReference } from "./sound.js";
 import { Tokenizer, weight, trimMarks } from "./text.js";
 import { join, rms } from "./sound.js";
@@ -10,7 +10,8 @@ const FRAME = 0.08;     // 一格的秒數
 const SAFE = 6;         // 生成途中最後幾格先不播（和扣住的字差不多長）
 const HOLD = 1.5;       // 還有後續時，最後幾個字先不播
 
-let main, flow, encoder, decoder, table, bos, config, tokenizer;
+let encoder = null;     // 只在分析參考聲音時存在
+let main, flow, decoder, table, bos, config, tokenizer;
 let voice = null, reading = null, halted = 0;
 
 function half(value) {                     // float16 → float32
@@ -140,18 +141,26 @@ serve({
     const decoding = decoder.call("init", { threads: Math.min(2, threads), settings: config }, send);
     main = await session("main.onnx", threads, send);
     flow = await session("flow.onnx", threads, send);
-    encoder = await session("encoder.onnx", threads, send);
+    await download("encoder.onnx", send);      // 分析參考聲音時才載入
     table = new Uint16Array((await read("embedding.f16", send)).buffer);
     bos = new Float32Array((await read("bos.f32", send)).buffer);
     tokenizer = new Tokenizer(await readText("vocab.tsv", send), await readText("homophones.tsv"));
     await decoding;
   },
-  async reference({ pcm: once }) {
+  async reference({ pcm: once, threads }) {
     const pcm = repeatReference(once, config.sample_rate);
     const padded = new Float32Array(Math.ceil(pcm.length / config.frame) * config.frame);
     padded.set(pcm);
-    const { embeddings } = await encoder.run({ audio: tensor(padded, [1, 1, padded.length]) });
-    voice = (await main.run({ embeddings, past: zeros(config.main_past) })).present;
+    encoder = new Remote("./encoder-worker.js");
+    let heard;
+    try {
+      await encoder.call("init", { threads });
+      heard = await encoder.call("encode", { pcm: padded });
+    } finally {
+      encoder.close();
+      encoder = null;
+    }
+    voice = (await main.run({ embeddings: tensor(heard.data, heard.dims), past: zeros(config.main_past) })).present;
   },
   async extend({ id, text, fresh, final, release }, send) {
     const stopped = () => id <= halted;
@@ -159,4 +168,9 @@ serve({
     Object.assign(reading, { stopped, onAudio: send });
     await reading.extend(text, final, release);
   },
-}, { stop({ before }) { halted = before; } });
+}, {
+  stop({ before }) {
+    halted = before;
+    encoder?.close();
+  },
+});
