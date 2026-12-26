@@ -104,6 +104,31 @@ export function commonPrefix(a, b) {
   return b.slice(0, n).replace(/[A-Za-z0-9'’]+$/, "");
 }
 
+/** 數數時的「六」常被聽成「没有」。counting 表示上一句剛數到五。 */
+export function fixCount(text, counting) {
+  text = text.replace(/(四五|四，五，)没有/g, "$1六").replace(/(五)没有(?=七)|(五，)没有(?=，七)/g, "$1$2六");
+  return counting ? text.replace(/^没有(?=，?七)/, "六") : text;
+}
+
+/** CTC 模型把整段聲音聽成 ids 這幾個字的對數分數；只能用來比較同一段聲音。0 是空白，score(t, id) 是各格的分數。 */
+export function likelihood(frames, ids, score) {
+  const labels = [0, ...ids.flatMap((id) => [id, 0])];
+  const add = (a, b) => {
+    const most = Math.max(a, b);
+    return most === -Infinity ? most : most + Math.log(Math.exp(a - most) + Math.exp(b - most));
+  };
+  let row = labels.map((id, i) => (i < 2 && frames ? score(0, id) : -Infinity));
+  for (let t = 1; t < frames; t++) {
+    row = labels.map((id, i) => {
+      let sum = row[i];
+      if (i > 0) sum = add(sum, row[i - 1]);
+      if (i > 1 && i % 2 && id !== labels[i - 2]) sum = add(sum, row[i - 2]);
+      return sum + score(t, id);
+    });
+  }
+  return add(row.at(-1), row.at(-2));
+}
+
 /**
  * 從還沒唸完的文字取出一段。句末標點一定換段；逗號要累積到 14 個字才換，前面的字才能連續唸；
  * 太長時（模型上限約 48 個 token）強制換段。

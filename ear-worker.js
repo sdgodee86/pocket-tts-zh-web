@@ -1,14 +1,14 @@
 // 聽的部分：停頓偵測（Silero）、語音辨識（SenseVoice）、聲紋相似度（CAM++）。聲音都是 16 kHz。
 import { ort, session, readText, tensor, zeros, serve, clock } from "./onnx.js";
 import { BINS, EAR_RATE, fbank, join, voicedSeconds } from "./sound.js";
-import { commonPrefix, count, trimMarks, unspoken } from "./text.js";
+import { commonPrefix, count, fixCount, likelihood, trimMarks, unspoken } from "./text.js";
 
 const WIDTH = BINS * 7;
 let asr, vad, tokens, norm, speaker;
 let live = null;
 
 /** itn 為真時有標點，但會把「兩個」寫成「2個」。 */
-async function recognize(pcm, itn) {
+async function recognize(pcm, itn, counting = false) {
   const frames = fbank(pcm), total = frames.length / BINS;
   if (total < 7) return "";
   const length = Math.floor((total - 7) / 6) + 1, features = new Float32Array(length * WIDTH);   // 每 7 格合併、每次前進 6 格
@@ -28,11 +28,16 @@ async function recognize(pcm, itn) {
     if (step >= 4 && best && best !== previous && !tokens[best].startsWith("<|")) text += tokens[best];
     previous = best;
   }
-  return text.replaceAll("▁", " ").trim();
+  text = text.replaceAll("▁", " ").trim();
+  // 單獨說「六」常被聽成「没有」。真的說「没有」時，兩者的分數差很多（實測 16 以上）；數到五之後再放寬一點
+  if (trimMarks(text) !== "没有") return text;
+  const score = (t, id) => logits.data[(t + 4) * size + id];
+  const [none, six] = ["没有", "六"].map((word) => likelihood(steps - 4, [...word].map((c) => tokens.indexOf(c)), score));
+  return none - six < (counting ? 18 : 14) ? text.replace("没有", "六") : text;
 }
 
-/** 有標點的結果；遇到數字就改用保留原字的版本。超過 25 秒時，在最安靜的地方切開。 */
-async function dictate(pcm) {
+/** 有標點的結果；遇到數字就改用保留原字的版本。超過 25 秒時，在最安靜的地方切開。counting 表示上一句剛數到五。 */
+async function dictate(pcm, counting = false) {
   let text = "";
   while (pcm.length) {
     let end = pcm.length;
@@ -43,11 +48,11 @@ async function dictate(pcm) {
         if (level < quietest) [quietest, end] = [level, at + 800];
       }
     }
-    const part = pcm.subarray(0, end), marked = await recognize(part, true);
-    text += /\d/.test(marked) ? await recognize(part, false) : marked;
+    const part = pcm.subarray(0, end), marked = await recognize(part, true, counting);
+    text += /\d/.test(marked) ? await recognize(part, false, counting) : marked;
     pcm = pcm.subarray(end);
   }
-  return text;
+  return fixCount(text, counting);
 }
 
 async function embed(pcm) {
@@ -122,6 +127,7 @@ async function listen({ pause, instant }, send) {
   const detector = new PauseDetector(pause), state = live = { queue: [], ending: false, stopped: false, wake: null };
   let rest = new Float32Array(0), at = clock();
   let spoken = "", previous = "", previousAt = 0, nextPreview = 0, wasPausing = false;
+  let counting = false;      // 上一句剛數到五，下一個很可能是六
   while (!state.stopped) {
     if (!state.queue.length && !state.ending) await new Promise((resolve) => { state.wake = resolve; });
     if (state.stopped) break;
@@ -135,7 +141,8 @@ async function listen({ pause, instant }, send) {
     rest = pcm;
     if (closing) utterance ??= detector.cut();
     if (utterance) {
-      const text = await dictate(utterance.pcm);
+      const text = await dictate(utterance.pcm, counting);
+      if (count(text)) counting = trimMarks(text).endsWith("五");
       send({ preview: "" });
       if (count(text)) send({ heard: text, count: count(text), seconds: utterance.seconds });
       // 就算沒有新字，也要通知這句說完了
@@ -149,7 +156,7 @@ async function listen({ pause, instant }, send) {
       wasPausing = detector.pausing;
       const current = detector.current;
       if (!current || (clock() < nextPreview && !paused)) continue;
-      const begin = clock(), text = await dictate(current), done = clock();
+      const begin = clock(), text = await dictate(current, counting), done = clock();
       send({ preview: text });
       if (instant) {
         // 停下來時，這個子句已經說完，不必等下一次辨識確認；結尾的標點還會變，等後面有字才算

@@ -12,7 +12,8 @@ const buttons = { record: "錄音", dictate: "用說的", typing: "邊打字邊�
 const megabytes = (bytes) => `${Math.round(bytes / 1e6)} MB`;
 const cores = navigator.hardwareConcurrency || 4;
 
-let simplify, restore;
+let ready = false;
+let simplify, restore, dictionary = null;
 let tts = null, ears = null, hasSpeaker = false;
 let reference = null;           // {pcm, id}；pcm 是 24 kHz
 let encoded = null;             // 已交給模型的參考聲音
@@ -27,7 +28,6 @@ function say(text, bad = false) {
 }
 
 function refresh() {
-  const ready = Boolean(simplify);
   for (const [name, label] of Object.entries(buttons)) {
     const mine = job?.name === name && job.finish;
     $(name).textContent = mine ? { record: "停止錄音", dictate: "說完了" }[name] ?? "結束輸入" : label;
@@ -100,7 +100,18 @@ async function load(mine, worker, label, group, start) {
 
 const threads = () => Number($("threads").value);
 
+/** 繁簡字典有 1 MB，在背景下載，要用到時才等它。 */
+const needDictionary = () => dictionary ??= readText("chinese.json").then((text) => {
+  const table = JSON.parse(text);
+  simplify = new Converter(table.simplify);
+  restore = new Converter(table.restore);
+}).catch((error) => {
+  dictionary = null;
+  throw error;
+});
+
 async function needSpeech(mine) {
+  await needDictionary();
   if (!tts) {
     const worker = new Remote("./tts-worker.js");
     try {
@@ -122,6 +133,7 @@ async function needSpeech(mine) {
 }
 
 async function needEars(mine) {
+  await needDictionary();
   if (ears) return;
   const worker = new Remote("./ear-worker.js");
   try {
@@ -455,21 +467,6 @@ async function listDevices() {
   $("output-row").hidden = !("setSinkId" in AudioContext.prototype);
 }
 
-/** GitHub Pages 需要靠 Service Worker 補標頭，才能多執行緒；第一次開啟會重新整理一次。 */
-async function isolate() {
-  if (crossOriginIsolated || !("serviceWorker" in navigator)) return false;
-  try {
-    await navigator.serviceWorker.register("sw.js");
-    await navigator.serviceWorker.ready;
-  } catch {
-    return false;
-  }
-  if (sessionStorage.getItem("reloaded")) return false;
-  sessionStorage.setItem("reloaded", "1");
-  location.reload();
-  return true;
-}
-
 function remember() {        // 設定留在這台裝置
   for (const id of ["opening", "pause", "threads", "denoise", "headphones"]) {
     const key = $(id).type === "checkbox" ? "checked" : "value", stored = localStorage.getItem(id);
@@ -480,7 +477,7 @@ function remember() {        // 設定留在這台裝置
 }
 
 async function start() {
-  if (await isolate()) return;
+  if (await self.isolating) return;
   const most = crossOriginIsolated ? Math.min(8, cores) : 1;
   const usual = cores >= 6 ? 2 : 1;       // 合成和辨識會同時跑，再多反而互相搶 CPU
   $("threads").replaceChildren(...Array.from({ length: most }, (_, i) => new Option(i + 1, i + 1)));
@@ -490,10 +487,10 @@ async function start() {
   $("opening").addEventListener("change", pace);                                                       // 立刻生效
   for (const id of ["headphones", "output"]) $(id).addEventListener("change", () => job?.restart?.());  // 說話中要重新開始收音
   navigator.mediaDevices?.addEventListener("devicechange", listDevices);
-  await listDevices();
-  const table = JSON.parse(await readText("chinese.json"));
-  simplify = new Converter(table.simplify);
-  restore = new Converter(table.restore);
+  listDevices();                // 不必等：藍牙耳機切換時，瀏覽器可能很久才回應
+  needDictionary().catch(() => {});
+  ready = self.started = true;
+  sessionStorage.removeItem("repaired");
   refresh();
   const first = await cached("speech") ? "" : `第一次合成要下載約 ${megabytes(GROUPS.speech.bytes)}；用說的或評分再下載約 ${megabytes(GROUPS.ears.bytes)}，建議使用 Wi-Fi。`;
   say(`請先錄參考聲音。${first}${crossOriginIsolated ? "" : "這個瀏覽器只能用單一執行緒，會比較慢。"}`);
@@ -536,7 +533,7 @@ $("score").onclick = () => run("score", score);
 $("save").onclick = save;
 refresh();
 attach({
-  get ready() { return Boolean(simplify); },
+  get ready() { return ready; },
   get job() { return job; },
   get reference() { return reference; },
   get takes() { return takes; },

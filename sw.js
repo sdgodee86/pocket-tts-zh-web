@@ -5,7 +5,7 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith((async () => {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache: request.cache === "default" ? "no-cache" : request.cache });      // 每次都確認是最新的，避免混用新舊程式檔
     if (response.status === 0 || response.type === "opaqueredirect") return response;
     const headers = new Headers(response.headers);
     headers.set("Cross-Origin-Opener-Policy", "same-origin");
