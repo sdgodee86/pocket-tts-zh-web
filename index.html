@@ -65,6 +65,7 @@
     <h2>我的聲音</h2>
     <p class="ph-soft ph-intro">合成時會模仿這段聲音。覺得不像，可以換個安靜的地方重錄。</p>
     <dl id="ph-voice-facts" class="ph-facts"></dl>
+    <label id="ph-mic-row" class="ph-devices ph-mic" hidden>麥克風（換了要重錄）<select id="ph-mic"></select></label>
     <p id="ph-voice-problem" class="ph-reason" role="status"></p>
     <button id="ph-try" class="ph-pick ph-blue" aria-pressed="false"><b>試聽</b><span id="ph-try-about"></span></button>
     <button id="ph-voice-load" class="ph-link">改用音檔</button>
@@ -172,6 +173,7 @@
       <label>停頓幾秒算說完<select id="pause"><option>0.4</option><option selected>0.6</option><option>0.8</option><option>1.2</option></select></label>
       <label>每個模型的執行緒<select id="threads"></select></label>
       <label class="check"><input type="checkbox" id="denoise" checked> 麥克風降噪</label>
+      <label class="check"><input type="checkbox" id="gain"> 自動調整麥克風音量</label>
     </div>
   </section>
 

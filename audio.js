@@ -25,10 +25,10 @@ async function open(rate, sink) {
   }
 }
 
-export async function openMicrophone({ rate, device, denoise, echo = false, onSound }) {
+export async function openMicrophone({ rate, device, denoise, gain, echo = false, onSound }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: {
     deviceId: device ? { exact: device } : undefined, channelCount: 1,
-    noiseSuppression: denoise, echoCancellation: echo, autoGainControl: false,
+    noiseSuppression: denoise, echoCancellation: echo, autoGainControl: gain,
   } });
   const stop = () => stream.getTracks().forEach((track) => track.stop());
   const context = await open(rate).catch((error) => {

@@ -34,7 +34,7 @@ function refresh() {
     $(name).classList.toggle("active", Boolean(mine));
     $(name).disabled = !ready || (job && !mine);
   }
-  for (const id of ["speak", "open", "input", "output", "opening", "pause", "threads", "denoise", "headphones"]) $(id).disabled = !ready || Boolean(job);
+  for (const id of ["speak", "open", "input", "output", "opening", "pause", "threads", "denoise", "gain", "headphones"]) $(id).disabled = !ready || Boolean(job);
   $("hear").disabled = Boolean(job) || !reference;
   $("stop").disabled = !job;
   $("score").disabled = Boolean(job) || !takes.some((take) => take.error === undefined);
@@ -162,7 +162,7 @@ function unload() {       // 執行緒數改變時重新載入
 // ---- 錄音 ----
 
 const microphone = (mine, rate, onSound) =>
-  unlessStopped(mine, openMicrophone({ rate, device: $("input").value, denoise: $("denoise").checked, onSound }), (source) => source.close());
+  unlessStopped(mine, openMicrophone({ rate, device: $("input").value, denoise: $("denoise").checked, gain: $("gain").checked, onSound }), (source) => source.close());
 const speaker = async (mine) => sound.player = await unlessStopped(mine, Player.open($("output").value), (player) => player.finish(() => true));
 const peak = (pcm) => pcm.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
 
@@ -193,9 +193,9 @@ async function record(mine, rate, longest, message) {
 function useReference(pcm) {
   const whole = trimReference(pcm), trimmed = shorten(whole), seconds = trimmed.length / RATE;
   if (seconds < 1 || voicedSeconds(trimmed, RATE) < 1) throw new Error("聲音太短或太小聲，請至少錄 3 秒，並檢查麥克風");
-  const loudest = peak(trimmed), louder = amplify(trimmed), quiet = louder !== trimmed;
-  reference = { pcm: louder, volume: loudest > 0.99 ? "太大聲，有爆音" : quiet ? "偏小，已自動放大" : "正常" };
-  const notes = [trimmed !== whole && "只取前面這一段", seconds < 3 && "建議錄 3～10 秒", loudest > 0.99 && "音量爆音，請離麥克風遠一點", quiet && "音量偏小，已自動放大"].filter(Boolean);
+  const burst = trimmed.filter((v) => Math.abs(v) > 0.99).length > trimmed.length / 1000, louder = amplify(trimmed), quiet = louder !== trimmed;
+  reference = { pcm: louder, volume: burst ? "太大聲，有爆音" : quiet ? "偏小，已自動放大" : "正常" };
+  const notes = [trimmed !== whole && "只取前面這一段", seconds < 3 && "建議錄 3～10 秒", burst && "音量爆音，請離麥克風遠一點", quiet && "音量偏小，已自動放大"].filter(Boolean);
   $("reference").textContent = `參考聲音 ${seconds.toFixed(1)} 秒${notes.length ? "，" + notes.join("，") : ""}`;
   return "參考聲音準備好了" + (notes.length ? "（" + notes.join("，") + "）" : "");
 }
@@ -470,11 +470,12 @@ async function listDevices() {
     $(id).replaceChildren(new Option("系統預設", ""), ...found.map((device) => new Option(device.label || "未命名裝置", device.deviceId)));
     $(id).value = found.some((device) => device.deviceId === chosen) ? chosen : "";
   }
+  $("input").dispatchEvent(new Event("listed"));
   $("output-row").hidden = !("setSinkId" in AudioContext.prototype);
 }
 
 function remember() {        // 設定留在這台裝置
-  for (const id of ["opening", "pause", "threads", "denoise", "headphones"]) {
+  for (const id of ["opening", "pause", "threads", "denoise", "gain", "headphones"]) {
     const key = $(id).type === "checkbox" ? "checked" : "value", stored = localStorage.getItem(id);
     if (stored !== null) $(id)[key] = key === "checked" ? stored === "true" : stored;
     if ($(id).selectedIndex === -1) $(id).selectedIndex = 0;
@@ -488,6 +489,8 @@ async function start() {
   const usual = cores >= 6 ? 2 : 1;       // 合成和辨識會同時跑，再多反而互相搶 CPU
   $("threads").replaceChildren(...Array.from({ length: most }, (_, i) => new Option(i + 1, i + 1)));
   $("threads").value = Math.min(most, usual);
+  // 手機麥克風的原始音量很小，要開自動增益；電腦通常已經夠大聲，再放大容易爆音
+  $("gain").checked = /Android|iPhone|iPad|Harmony|Mobile/i.test(navigator.userAgent) || matchMedia("(pointer: coarse)").matches;
   remember();
   $("threads").addEventListener("change", unload);
   $("opening").addEventListener("change", pace);                                                       // 立刻生效

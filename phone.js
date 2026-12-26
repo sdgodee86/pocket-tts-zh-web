@@ -217,6 +217,12 @@ function draw() {
     const pcm = app.reference?.pcm;
     $("voice-facts").hidden = $("try").hidden = !pcm;
     if (pcm) facts("voice-facts", [["長度", (pcm.length / RATE).toFixed(1) + " 秒"], ["音量", app.reference.volume]]);
+    const mics = [...field("input").options];
+    $("mic-row").hidden = mics.length < 3;        // 只有一個麥克風時不必選
+    if (mics.length > 2) {
+      $("mic").replaceChildren(...mics.map((option) => new Option(option.text, option.value)));
+      $("mic").value = field("input").value;
+    }
     text("voice-problem", problem ? problem + (pcm ? "。原本的錄音還在，可以繼續用。" : "") : "");
     $("try").setAttribute("aria-pressed", playing === "voice");
     text("try-about", playing === "voice" ? "播放中，再點一次停止" : "聽錄下的聲音");
@@ -346,6 +352,8 @@ export function attach(host) {
   // 打字框和設定頁的文字框是同一份內容
   $("text").value = field("text").value;
   $("text").oninput = () => { field("text").value = $("text").value; };
+  $("mic").onchange = () => set("input", $("mic").value);
+  field("input").addEventListener("listed", () => screen === "voice" && draw());
   field("file").addEventListener("change", async () => {
     if (tool) return;
     await sleep(0);
