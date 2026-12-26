@@ -5,6 +5,7 @@ import { Player, decodeFile, openMicrophone, resample } from "./audio.js";
 import { Converter, errorRate, readable, speaks } from "./text.js";
 import { flow, speak } from "./live.js";
 import { wav, zip } from "./zip.js";
+import { attach } from "./phone.js";
 
 const $ = (id) => document.getElementById(id);
 const buttons = { record: "錄音", dictate: "用說的", typing: "邊打字邊合成", talking: "邊講邊合成" };
@@ -17,6 +18,7 @@ let reference = null;           // {pcm, id}；pcm 是 24 kHz
 let encoded = null;             // 已交給模型的參考聲音
 let job = null;                 // 進行中的工作 {name, stopped, finish}
 let paces = {};
+let sound = { mic: 0, player: null, muted: false };      // 給畫面看的音量，以及靜音
 const takes = [];
 
 function say(text, bad = false) {
@@ -142,7 +144,8 @@ function unload() {       // 執行緒數改變時重新載入
 
 const microphone = (mine, rate, onSound) =>
   unlessStopped(mine, openMicrophone({ rate, device: $("input").value, denoise: $("denoise").checked, onSound }), (source) => source.close());
-const speaker = (mine) => unlessStopped(mine, Player.open($("output").value), (player) => player.finish(() => true));
+const speaker = async (mine) => sound.player = await unlessStopped(mine, Player.open($("output").value), (player) => player.finish(() => true));
+const peak = (pcm) => pcm.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
 
 /** 錄到按下結束為止。 */
 async function record(mine, rate, longest, message) {
@@ -152,6 +155,8 @@ async function record(mine, rate, longest, message) {
   const source = await microphone(mine, rate, (pcm) => {
     blocks.push(pcm);
     seconds += pcm.length / rate;
+    sound.mic = peak(pcm);
+    mine.seconds = seconds;
     say(`${message} ${seconds.toFixed(1)} 秒　音量 ${"▮".repeat(Math.min(10, Math.ceil(rms(pcm) * 60)))}`);
     if (seconds >= longest) finish();
   });
@@ -171,8 +176,8 @@ function useReference(pcm) {
   if (seconds < 1 || voicedSeconds(trimmed, RATE) < 1) throw new Error("聲音太短或太小聲，請至少錄 3 秒，並檢查麥克風");
   if (seconds > 20) throw new Error("參考聲音請控制在 20 秒內");
   reference = { pcm: trimmed };
-  const peak = trimmed.reduce((a, b) => Math.max(a, Math.abs(b)), 0);
-  const notes = [seconds < 3 && "建議錄 3～10 秒", peak > 0.99 && "音量爆音，請離麥克風遠一點", peak < 0.05 && "音量偏小"].filter(Boolean);
+  const loudest = peak(trimmed);
+  const notes = [seconds < 3 && "建議錄 3～10 秒", loudest > 0.99 && "音量爆音，請離麥克風遠一點", loudest < 0.05 && "音量偏小"].filter(Boolean);
   $("reference").textContent = `參考聲音 ${seconds.toFixed(1)} 秒${notes.length ? "，" + notes.join("，") : ""}`;
   return "參考聲音準備好了" + (notes.length ? "（" + notes.join("，") + "）" : "");
 }
@@ -289,9 +294,21 @@ async function live(mine, talking) {
   await needSpeech(mine);
   if (talking && !mine.stopped) await needEars(mine);
   if (mine.stopped) return;
+  if (talking) $("text").value = "";
+  sound.muted = false;
+  const missed = [];
+  do {
+    mine.again = false;
+    missed.push(...await converse(mine, talking));
+  } while (mine.again && !mine.stopped);
+  return "完成" + missedNote(missed);
+}
+
+/** 一次收音（或打字）到唸完為止，傳回唸不出的文字。說話中換了唸法或裝置時，live 會用新的設定再開始一次。 */
+async function converse(mine, talking) {
   const follow = $("headphones").checked, own = pace(), clauses = [], waiting = [];
   const stopped = () => mine.stopped;
-  let player = null, source = null, listening = null, failure = null, muted = null, heardAt = 0;
+  let player = null, source = null, listening = null, failure = null, muted = null, heardAt = 0, leaving = false;
   const settle = (all) => {        // 播完的段落才有完整的卡頓數據
     while (waiting.length && (all || waiting.length > 1 || player.endsAt < clock())) keep(waiting.shift(), talking ? "邊講" : "打字", player.latency);
   };
@@ -306,14 +323,14 @@ async function live(mine, talking) {
         }
         if (part.clause) clauses.push(part.clause);
       }).catch((error) => { failure = error; }).finally(() => clauses.push({ end: true }));
-      $("text").value = "";
-      say("開啟麥克風…");
+      if (!mine.switching) say("開啟麥克風…");
       // 先開麥克風再開喇叭：藍牙耳機會在開麥克風時切換模式
       source = await microphone(mine, EAR_RATE, (pcm) => {
         heardAt = clock();
         const mute = !follow && player?.endsAt && clock() < player.endsAt + player.latency + 300;
-        if (mute) pcm = new Float32Array(pcm.length);       // 避免把喇叭的聲音當成你說的話
-        if (mute !== muted && mine.finish) {
+        sound.mic = sound.muted ? 0 : peak(pcm);
+        if (mute || sound.muted) pcm = new Float32Array(pcm.length);       // mute 是避免把喇叭的聲音當成你說的話
+        if (mute !== muted && mine.finish && !leaving) {
           muted = mute;
           say(mute ? "播放中，暫停收音…" : follow ? "請說話，會跟著你唸" : "請說話，停頓後就會唸出來");
         }
@@ -321,13 +338,29 @@ async function live(mine, talking) {
       });
       heardAt = clock();
       player = await speaker(mine);
-      mine.finish = async () => {
-        mine.finish = null;
-        refresh();
-        say("唸完剩下的內容…");
+      const leave = async () => {      // 不再收音，已經說的會唸完
+        if (leaving) return;
+        leaving = true;
         await source.close();
         ears.tell("end");
       };
+      mine.finish = () => {
+        mine.finish = null;
+        mine.again = false;
+        mine.closing = true;
+        refresh();
+        say("唸完剩下的內容…");
+        leave();
+      };
+      mine.restart = () => {
+        if (mine.closing) return;
+        mine.again = mine.switching = true;
+        say("切換中，先把剛才說的唸完…");
+        leave();
+      };
+      mine.listening = true;
+      mine.switching = false;
+      if (mine.closing) mine.finish();   // 切換途中就按了結束
       mine.abort = () => ears.tell("halt");
     } else {
       player = await speaker(mine);
@@ -344,7 +377,7 @@ async function live(mine, talking) {
     refresh();
     const timer = setInterval(() => {
       settle(false);
-      if (talking && mine.finish && !failure && clock() - heardAt > 5000) {
+      if (talking && mine.finish && !leaving && !failure && clock() - heardAt > 5000) {
         failure = new Error("麥克風沒有聲音傳來，請確認已連線，再試一次");
         ears.tell("halt");
       }
@@ -358,7 +391,7 @@ async function live(mine, talking) {
     if (failure) throw failure;
     await player.finish(stopped);
     settle(true);
-    return "完成" + missedNote(missed);
+    return missed;
   } finally {
     if (talking) {
       ears.tell("halt");
@@ -454,6 +487,8 @@ async function start() {
   $("threads").value = Math.min(most, usual);
   remember();
   $("threads").addEventListener("change", unload);
+  $("opening").addEventListener("change", pace);                                                       // 立刻生效
+  for (const id of ["headphones", "output"]) $(id).addEventListener("change", () => job?.restart?.());  // 說話中要重新開始收音
   navigator.mediaDevices?.addEventListener("devicechange", listDevices);
   await listDevices();
   const table = JSON.parse(await readText("chinese.json"));
@@ -464,15 +499,16 @@ async function start() {
   say(`請先錄參考聲音。${first}${crossOriginIsolated ? "" : "這個瀏覽器只能用單一執行緒，會比較慢。"}`);
 }
 
-$("record").onclick = () => job ? job.finish?.() : run("record", async (mine) => {
+const recordReference = () => run("record", async (mine) => {
   const pcm = await record(mine, RATE, 25, "錄音中，請唸上面的句子…");
   return mine.stopped ? null : useReference(pcm);
 });
+$("record").onclick = () => job ? job.finish?.() : recordReference();
 $("open").onclick = () => $("file").click();
 $("file").onchange = () => {
   const [file] = $("file").files;
   $("file").value = "";
-  if (file) run("open", async () => useReference(await decodeFile(file).catch(() => { throw new Error("無法讀取這個音檔"); })));
+  if (file) return run("open", async () => useReference(await decodeFile(file).catch(() => { throw new Error("無法讀取這個音檔"); })));
 };
 $("hear").onclick = () => run("hear", (mine) => play(mine, reference.pcm));
 $("speak").onclick = () => run("speak", synthesize);
@@ -488,14 +524,29 @@ $("dictate").onclick = () => job ? job.finish?.() : run("dictate", async (mine) 
 });
 $("typing").onclick = () => job ? job.finish?.() : run("typing", (mine) => live(mine, false));
 $("talking").onclick = () => job ? job.finish?.() : run("talking", (mine) => live(mine, true));
-$("stop").onclick = () => {
+const stop = () => {
   if (!job) return;
   job.stopped = true;
   job.cancel();
   tts?.tell("stop", { before: tts.next });
   job.abort?.();
 };
+$("stop").onclick = stop;
 $("score").onclick = () => run("score", score);
 $("save").onclick = save;
 refresh();
+attach({
+  get ready() { return Boolean(simplify); },
+  get job() { return job; },
+  get reference() { return reference; },
+  get takes() { return takes; },
+  get level() { return Math.max(job?.finish ? sound.mic : 0, sound.player?.level ?? 0); },
+  get muted() { return sound.muted; },
+  mute(on) { sound.muted = on; },
+  status: () => ({ text: $("status").textContent, bad: $("status").classList.contains("bad") }),
+  record: recordReference, stop,
+  speak: () => run("speak", synthesize),
+  talk: () => run("talking", (mine) => live(mine, true)),
+  play: (pcm) => run("play", (mine) => play(mine, pcm)),
+});
 start().catch((error) => say(explain(error), true));

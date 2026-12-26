@@ -66,6 +66,15 @@ export class Player {
   held = [];              // 這段還沒開始播的聲音
   passage = { startedAt: 0, stall: 0 };
 
+  marks = [];             // [到第幾個取樣為止, 這小段的最大音量]
+
+  /** 正在播的聲音大小（0～1），給畫面用。 */
+  get level() {
+    const left = this.endsAt - clock(), at = this.written - (left / 1000) * RATE;
+    while (this.marks.length && this.marks[0][0] < at) this.marks.shift();
+    return left > 0 && !this.closed ? this.marks[0]?.[1] ?? 0 : 0;
+  }
+
   /** 從送出到真正出聲的延遲（毫秒），由瀏覽器估計；剛開始播放時偶爾會回報離譜的數值，所以限制上限。 */
   get latency() { return Math.min(500, ((this.context.baseLatency || 0) + (this.context.outputLatency || 0)) * 1000); }
 
@@ -107,6 +116,10 @@ export class Player {
 
   push(pcm) {
     this.node.port.postMessage(pcm);
+    for (let from = 0; from < pcm.length; from += 1200) {
+      const part = pcm.subarray(from, from + 1200);
+      this.marks.push([this.written + from + part.length, part.reduce((most, v) => Math.max(most, Math.abs(v)), 0)]);
+    }
     this.written += pcm.length;
     this.endsAt += (pcm.length / RATE) * 1000;
   }

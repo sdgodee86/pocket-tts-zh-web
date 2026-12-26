@@ -9,10 +9,104 @@
 <title>PocketTTS</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="phone.css">
 </head>
-<body>
-<header>
-  <h1>PocketTTS <small>中文語音合成評估，全部在你的瀏覽器裡運算，聲音不會上傳</small></h1>
+<body class="phone">
+<div id="phone" class="ph-voice">
+  <section id="ph-first"><button class="ph-gear" aria-label="設定與評估"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8.8M17.2 7H20M4 17h2.8M11.2 17H20"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+    <div class="ph-face ph-top"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 21v6M15 13v22M24 6v36M33 15v18M42 21v6"/></svg></div>
+    <h2>先錄下你的聲音</h2>
+    <p class="ph-soft ph-intro">用平常的速度說 5～10 秒，之後就會模仿這個聲音說話。</p>
+    <p class="ph-hint">只使用你自己或經同意的聲音。聲音不會上傳。</p>
+    <p id="ph-first-problem" class="ph-reason" role="status"></p>
+    <button id="ph-load" disabled class="ph-link">改用音檔</button>
+    <div class="ph-gap"></div>
+    <div class="ph-dial"><button id="ph-start" disabled class="ph-round ph-green" aria-labelledby="ph-start-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button><span id="ph-start-label">準備中…</span></div>
+  </section>
+
+  <section id="ph-home" hidden><button class="ph-gear" aria-label="設定與評估"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8.8M17.2 7H20M4 17h2.8M11.2 17H20"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+    <div class="ph-face ph-top"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 21v6M15 13v22M24 6v36M33 15v18M42 21v6"/></svg></div>
+    <h2>用我的聲音說話</h2>
+    <p class="ph-soft ph-intro">你說什麼，就用你錄下的聲音唸出來。</p>
+    <span class="ph-soft ph-label">唸法</span>
+    <div id="ph-styles" class="ph-three" role="group" aria-label="唸法"></div>
+    <p id="ph-hint" class="ph-hint"></p>
+    <p id="ph-home-problem" class="ph-reason" role="status"></p>
+    <div class="ph-gap"></div>
+    <div class="ph-dials">
+      <div class="ph-dial"><button id="ph-go-voice" class="ph-round ph-small" aria-labelledby="ph-go-voice-label"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg></button><span id="ph-go-voice-label">我的聲音</span></div>
+      <div class="ph-dial"><button id="ph-talk" class="ph-round ph-green" aria-labelledby="ph-talk-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button><span id="ph-talk-label">開始說話</span></div>
+      <div class="ph-dial"><button id="ph-go-type" class="ph-round ph-small" aria-labelledby="ph-go-type-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12.5" rx="2"/><path d="M6.5 10h.01M10.2 10h.01M13.9 10h.01M17.5 10h.01M8 14.5h8"/></svg></button><span id="ph-go-type-label">打字</span></div>
+    </div>
+  </section>
+
+  <section id="ph-record" hidden>
+    <h2>正在錄你的聲音</h2>
+    <div id="ph-record-time" class="ph-clock"></div>
+    <p id="ph-record-note" class="ph-note" role="status"></p>
+    <div class="ph-stage"><i class="ph-ring"></i><i class="ph-ring ph-inner"></i><div class="ph-face"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 21v6M15 13v22M24 6v36M33 15v18M42 21v6"/></svg></div></div>
+    <p class="ph-soft ph-intro">唸這句，或說你自己想說的：</p>
+    <p class="ph-script">今天天氣很好，我想到公園散步，順便買一杯熱咖啡，和朋友聊聊最近的生活。</p>
+    <div class="ph-gap"></div>
+    <div class="ph-dial"><button id="ph-record-stop" class="ph-round ph-red" aria-labelledby="ph-record-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg></button><span id="ph-record-label">錄好了</span></div>
+  </section>
+
+  <section id="ph-voice" class="ph-late" hidden><button class="ph-back" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2>我的聲音</h2>
+    <p class="ph-soft ph-intro">合成時會模仿這段聲音。覺得不像，可以換個安靜的地方重錄。</p>
+    <dl id="ph-voice-facts" class="ph-facts"></dl>
+    <p id="ph-voice-problem" class="ph-reason" role="status"></p>
+    <button id="ph-try" class="ph-pick ph-blue" aria-pressed="false"><b>試聽</b><span id="ph-try-about"></span></button>
+    <button id="ph-voice-load" class="ph-link">改用音檔</button>
+    <div class="ph-gap"></div>
+    <div class="ph-two"><button id="ph-voice-again" class="ph-wide">重錄</button><button id="ph-voice-done" class="ph-wide ph-green">完成</button></div>
+  </section>
+
+  <section id="ph-type" hidden><button class="ph-back" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 class="ph-top">打字唸出來</h2>
+    <textarea id="ph-text" aria-label="要唸的文字"></textarea>
+    <div class="ph-gap"></div>
+    <div class="ph-dial"><button id="ph-speak" class="ph-round ph-green" aria-labelledby="ph-speak-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="ph-solid"><path d="M8 5.5v13L18.5 12z"/></svg></button><span id="ph-speak-label">唸出來</span></div>
+  </section>
+
+  <section id="ph-live" hidden>
+    <h2 id="ph-title"></h2>
+    <div id="ph-time" class="ph-clock"></div>
+    <p id="ph-note" class="ph-note" role="status"></p>
+    <progress id="ph-progress" max="1" value="0" hidden aria-label="載入進度"></progress>
+    <div class="ph-stage"><i class="ph-ring"></i><i class="ph-ring ph-inner"></i><div class="ph-face"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 21v6M15 13v22M24 6v36M33 15v18M42 21v6"/></svg></div></div>
+    <p id="ph-words"><span id="ph-said"></span><span id="ph-next"></span></p>
+    <div id="ph-controls" class="ph-controls">
+      <button id="ph-mute" aria-pressed="false"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M4 4l16 16"/></svg></b>靜音</button>
+      <button id="ph-output"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path id="ph-output-icon"/></svg></b><span id="ph-output-name"></span></button>
+      <button id="ph-style"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19v-4M10 19v-7M15 19V9M20 19V5"/></svg></b><span id="ph-style-name"></span></button>
+    </div>
+    <div class="ph-dial"><button id="ph-finish" class="ph-round ph-red" aria-labelledby="ph-finish-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg></button><span id="ph-finish-label">說完了</span></div>
+  </section>
+
+  <section id="ph-ended" class="ph-late" hidden>
+    <h2 id="ph-result"></h2>
+    <div id="ph-total" class="ph-clock"></div>
+    <p id="ph-reason" class="ph-reason" role="status"></p>
+    <dl id="ph-facts" class="ph-facts"></dl>
+    <div id="ph-compare"><p class="ph-soft">點一下試聽，比較像不像</p>
+      <div class="ph-two">
+        <button id="ph-hear-voice" class="ph-pick ph-blue" aria-pressed="false"><b>我的聲音</b><span id="ph-hear-voice-about"></span></button>
+        <button id="ph-hear-result" class="ph-pick" aria-pressed="false"><b>合成的聲音</b><span id="ph-hear-result-about"></span></button>
+      </div></div>
+    <button id="ph-details" class="ph-link">看詳細評估數據</button>
+    <div class="ph-gap"></div>
+    <div class="ph-two"><button id="ph-done" class="ph-wide">完成</button><button id="ph-again" class="ph-wide ph-green">再說一次</button></div>
+  </section>
+
+  <div id="ph-sheet" hidden>
+    <button id="ph-shade" aria-label="關閉選單"></button>
+    <div class="ph-panel" role="dialog" aria-labelledby="ph-sheet-title"><h3 id="ph-sheet-title"></h3><div id="ph-choices"></div></div>
+  </div>
+</div>
+<header class="tool-bar">
+  <button id="tool-back" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1>設定與評估 <small>Pocket TTS 中文版，全部在你的瀏覽器裡運算，聲音不會上傳</small></h1>
 </header>
 <main>
   <section>
